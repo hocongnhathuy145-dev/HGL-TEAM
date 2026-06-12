@@ -1,0 +1,1001 @@
+-- [[ HGL SYSTEM - BY X ]] --
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local CoreGui = game:GetService("CoreGui")
+
+local player = Players.LocalPlayer
+
+local uiParent = nil
+pcall(function() if CoreGui then uiParent = CoreGui end end)
+if not uiParent then
+    repeat task.wait(0.1) until player:FindFirstChild("PlayerGui")
+    uiParent = player:FindFirstChild("PlayerGui")
+end
+if not uiParent then return end
+
+if uiParent:FindFirstChild("HGL_System") then uiParent:FindFirstChild("HGL_System"):Destroy() end
+
+local SG = Instance.new("ScreenGui", uiParent)
+SG.Name = "HGL_System"
+SG.ResetOnSpawn = false
+
+local globalEscapeConnection = nil
+local hitboxConnection = nil
+
+local IsTelePro = false
+local IsBringLoop = false
+local IsNoclip = false
+local AutoFarmActive = false
+local isCircleSpin = false
+local circleAngle = 0
+
+-- Cấu hình hệ thống
+local Config = {
+    IsAutoClick = false,
+    IsAutoReblock = false,
+    IsAutoEscape = false,
+    IsHitboxExtend = false,
+    HitboxSize = 20,
+    HitboxWhitelist = {},
+    OX = 0, OY = 5, OZ = 0,
+    CircleSpeed = 15,
+    CircleRadius = 12,
+    CircleUpDownSpeed = 67,
+    CircleJitter = 4.5,
+    EscapeHeight = 200,
+    EscapeDuration = 2.0,
+    IsSpeedHack = false,
+    CustomSpeed = 120,
+    IsInfJump = false,
+    IsJumpPower = false,
+    JumpPower = 150,
+    EscapePushForce = 300
+}
+
+local CombatRemote = game:GetService("ReplicatedStorage"):FindFirstChild("CombatRemote") or game:GetService("ReplicatedStorage"):FindFirstChild("Combat")
+
+local isEscaping = false
+local upDownCounter = 0
+local lastHealth = 100
+
+local function CheckHitboxAndBlock()
+    local char = player.Character
+    if not char then return false end
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    if humanoid then
+        if humanoid.Health < lastHealth then
+            lastHealth = humanoid.Health
+            return true
+        end
+        lastHealth = humanoid.Health
+    end
+    return false
+end
+
+local nameBox = Instance.new("TextBox")
+nameBox.Size = UDim2.new(1, -10, 0, 35)
+nameBox.PlaceholderText = "Nhập tên mục tiêu..."
+nameBox.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+nameBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+Instance.new("UICorner", nameBox)
+
+-- ==================== ESCAPE: ĐẨY LÊN TRÊN 200Y + GIỮ KHOẢNG CÁCH ====================
+local function TriggerSkyEscape()
+    if not Config.IsAutoEscape or isEscaping then return end
+
+    local myChar = player.Character
+    if not myChar or not myChar:FindFirstChild("HumanoidRootPart") then return end
+    local hrp = myChar.HumanoidRootPart
+    local hum = myChar:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then return end
+
+    -- Tìm mục tiêu gần nhất
+    local targetPlayer = nil
+    local searchText = nameBox.Text:lower()
+    if searchText ~= "" and searchText ~= "nhập tên..." and searchText ~= "nhập tên mục tiêu..." then
+        for _, p in pairs(Players:GetPlayers()) do
+            if p ~= player and (p.Name:lower():find(searchText) or p.DisplayName:lower():find(searchText)) then
+                targetPlayer = p
+                break
+            end
+        end
+    end
+
+    if not targetPlayer then
+        local closestDist = math.huge
+        for _, p in pairs(Players:GetPlayers()) do
+            if p ~= player and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+                local dist = (p.Character.HumanoidRootPart.Position - hrp.Position).Magnitude
+                if dist < closestDist then
+                    closestDist = dist
+                    targetPlayer = p
+                end
+            end
+        end
+    end
+
+    if not targetPlayer or not targetPlayer.Character or not targetPlayer.Character:FindFirstChild("HumanoidRootPart") then return end
+    local targetHrp = targetPlayer.Character.HumanoidRootPart
+
+    isEscaping = true
+
+    -- Lưu trạng thái Teleport Pro
+    local wasTelePro = IsTelePro
+    IsTelePro = false
+
+    -- Set Network Owner
+    pcall(function()
+        settings().Physics.AllowSleep = false
+        for _, part in pairs(myChar:GetDescendants()) do
+            if part:IsA("BasePart") and part:CanSetNetworkOwnership() then
+                part:SetNetworkOwner(player)
+            end
+        end
+    end)
+
+    hrp.AssemblyLinearVelocity = Vector3.zero
+    hrp.AssemblyAngularVelocity = Vector3.zero
+
+    local targetY = targetHrp.Position.Y + Config.EscapeHeight
+    local startTime = tick()
+    local escapeLoop
+
+    escapeLoop = RunService.Heartbeat:Connect(function(deltaTime)
+        if not hrp or not targetHrp or hum.Health <= 0 then
+            if escapeLoop then escapeLoop:Disconnect() end
+            isEscaping = false
+            IsTelePro = wasTelePro
+            return
+        end
+
+        local elapsed = tick() - startTime
+
+        if elapsed >= Config.EscapeDuration then
+            if escapeLoop then escapeLoop:Disconnect() end
+
+            pcall(function()
+                for _, part in pairs(myChar:GetDescendants()) do
+                    if part:IsA("BasePart") and part:CanSetNetworkOwnership() then
+                        part:SetNetworkOwner(nil)
+                    end
+                end
+            end)
+
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+
+            isEscaping = false
+
+            -- Trả quyền Teleport Pro
+            if wasTelePro then
+                IsTelePro = true
+                pcall(function()
+                    if tpBtn then
+                        tpBtn.BackgroundColor3 = Color3.fromRGB(0, 170, 0)
+                        tpBtn.Text = "ĐANG BÁM⚡: " .. (searchText ~= "" and searchText:upper() or "TARGET")
+                    end
+                end)
+            end
+            return
+        end
+
+        -- Ép Network Owner
+        pcall(function()
+            for _, part in pairs(myChar:GetDescendants()) do
+                if part:IsA("BasePart") and part:CanSetNetworkOwnership() then
+                    part:SetNetworkOwner(player)
+                end
+            end
+        end)
+
+        -- Đẩy lên trên trục Y, luôn cách người chơi 200Y
+        local currentY = hrp.Position.Y
+        local heightDiff = targetY - currentY
+
+        -- Lực đẩy mạnh lên trên
+        local pushStrength = Config.EscapePushForce * (1 - elapsed / Config.EscapeDuration * 0.5)
+        local velY = math.max(heightDiff * 3, pushStrength * 0.5)
+
+        -- Giới hạn vận tốc tối đa
+        local maxYSpeed = Config.EscapePushForce * 2
+        if velY > maxYSpeed then velY = maxYSpeed end
+
+        -- Giữ vị trí X và Z tương đối với mục tiêu (cách xa một chút)
+        local targetX = targetHrp.Position.X + math.sin(elapsed * 3) * 10
+        local targetZ = targetHrp.Position.Z + math.cos(elapsed * 3) * 10
+
+        local velX = (targetX - hrp.Position.X) * 5
+        local velZ = (targetZ - hrp.Position.Z) * 5
+
+        local totalVelocity = Vector3.new(velX, velY, velZ)
+        local maxSpeed = Config.EscapePushForce * 2
+        if totalVelocity.Magnitude > maxSpeed then
+            totalVelocity = totalVelocity.Unit * maxSpeed
+        end
+
+        hrp.AssemblyLinearVelocity = totalVelocity
+        hrp.AssemblyAngularVelocity = Vector3.zero
+    end)
+end
+
+-- ==================== HÀM KÉO THẢ TWEEN MƯỢT MÀ ====================
+local function MakeDraggableSmooth(gui)
+    local dragging = false
+    local dragInput, dragStart, startPos
+    gui.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = gui.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then dragging = false end
+            end)
+        end
+    end)
+    gui.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            dragInput = input
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if input == dragInput and dragging then
+            local delta = input.Position - dragStart
+            local targetPos = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+            TweenService:Create(gui, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Position = targetPos}):Play()
+        end
+    end)
+end
+
+-- NÚT THU PHÓNG HGL
+local Toggle = Instance.new("TextButton", SG)
+Toggle.Size = UDim2.new(0, 55, 0, 55)
+Toggle.Position = UDim2.new(0, 15, 0.4, 0)
+Toggle.Text = "HGL"
+Toggle.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+Toggle.TextColor3 = Color3.fromRGB(0, 200, 255)
+Toggle.Font = Enum.Font.GothamBlack
+Toggle.TextSize = 18
+Instance.new("UICorner", Toggle).CornerRadius = UDim.new(1, 0)
+local ToggleStroke = Instance.new("UIStroke", Toggle)
+ToggleStroke.Color = Color3.fromRGB(0, 200, 255)
+ToggleStroke.Thickness = 2
+MakeDraggableSmooth(Toggle)
+
+-- MÀN HÌNH CHÍNH
+local Main = Instance.new("Frame", SG)
+Main.Size = UDim2.new(0, 310, 0, 670)
+Main.Position = UDim2.new(0.5, -155, 0.5, -335)
+Main.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+Main.Active = true
+Main.Visible = false
+Instance.new("UICorner", Main)
+local MainStroke = Instance.new("UIStroke", Main)
+MainStroke.Color = Color3.fromRGB(0, 200, 255)
+MainStroke.Thickness = 2
+MakeDraggableSmooth(Main)
+
+-- Tiêu đề HGL
+local TitleHeader = Instance.new("TextLabel", Main)
+TitleHeader.Size = UDim2.new(1, 0, 0, 35)
+TitleHeader.Position = UDim2.new(0, 0, 0, 0)
+TitleHeader.Text = "⚡ HGL SYSTEM ⚡"
+TitleHeader.TextColor3 = Color3.fromRGB(0, 200, 255)
+TitleHeader.Font = Enum.Font.GothamBlack
+TitleHeader.TextSize = 18
+TitleHeader.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+Instance.new("UICorner", TitleHeader)
+
+local TabContainer = Instance.new("Frame", Main)
+TabContainer.Size = UDim2.new(1, 0, 0, 35)
+TabContainer.Position = UDim2.new(0, 0, 0, 45)
+TabContainer.BackgroundTransparency = 1
+
+local Frames = {}
+local Buttons = {}
+
+local function CreateTab(name, id)
+    local b = Instance.new("TextButton", TabContainer)
+    b.Size = UDim2.new(0, 85, 0, 30)
+    b.Position = UDim2.new(0, (id-1)*95 + 15, 0, 0)
+    b.Text = name
+    b.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+    b.TextColor3 = Color3.fromRGB(255, 255, 255)
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 11
+    Instance.new("UICorner", b)
+
+    local f = Instance.new("ScrollingFrame", Main)
+    f.Size = UDim2.new(1, -20, 1, -100)
+    f.Position = UDim2.new(0, 10, 0, 90)
+    f.Visible = (id == 1)
+    f.BackgroundTransparency = 1
+    f.ScrollBarThickness = 3
+    f.CanvasSize = UDim2.new(0, 0, 0, 850)
+    Instance.new("UIListLayout", f).Padding = UDim.new(0, 8)
+
+    Frames[id] = f
+    Buttons[id] = b
+    if id == 1 then b.BackgroundColor3 = Color3.fromRGB(0, 120, 200) end
+
+    b.MouseButton1Click:Connect(function()
+        for i, frame in pairs(Frames) do
+            frame.Visible = (i == id)
+            Buttons[i].BackgroundColor3 = (i == id) and Color3.fromRGB(0, 120, 200) or Color3.fromRGB(45, 45, 45)
+        end
+    end)
+    return f
+end
+
+local Tab1 = CreateTab("COMBAT", 1)
+local Tab2 = CreateTab("HITBOX", 2)
+local Tab3 = CreateTab("PLAYER", 3)
+
+local Tab1Frame = Instance.new("Frame")
+Tab1Frame.Parent = Tab1
+Tab1Frame.Size = UDim2.new(1, 0, 0, 800)
+Tab1Frame.BackgroundTransparency = 1
+
+RunService.RenderStepped:Connect(function()
+    if Config.IsSpeedHack then
+        pcall(function()
+            local char = player.Character
+            if char and char:FindFirstChildOfClass("Humanoid") then
+                char:FindFirstChildOfClass("Humanoid").WalkSpeed = Config.CustomSpeed
+            end
+        end)
+    end
+    if Config.IsJumpPower then
+        pcall(function()
+            local char = player.Character
+            if char and char:FindFirstChildOfClass("Humanoid") then
+                char:FindFirstChildOfClass("Humanoid").JumpPower = Config.JumpPower
+            end
+        end)
+    end
+end)
+
+UserInputService.JumpRequest:Connect(function()
+    if Config.IsInfJump then
+        pcall(function()
+            local char = player.Character
+            if char and char:FindFirstChildOfClass("Humanoid") then
+                char:FindFirstChildOfClass("Humanoid"):ChangeState(Enum.HumanoidStateType.Jumping)
+            end
+        end)
+    end
+end)
+
+hitboxConnection = RunService.RenderStepped:Connect(function()
+    if not Config.IsHitboxExtend then return end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= player and p.Character then
+            local root = p.Character:FindFirstChild("HumanoidRootPart")
+            if root then
+                if Config.HitboxWhitelist[p.Name] then
+                    root.Size = Vector3.new(2, 2, 1)
+                    root.Transparency = 1
+                else
+                    root.Size = Vector3.new(Config.HitboxSize, Config.HitboxSize, Config.HitboxSize)
+                    root.Transparency = 0.5
+                    root.Color = Color3.fromRGB(255, 182, 193) -- Màu hồng nhạt (Light Pink)
+                    root.CanCollide = false
+                end
+            end
+        end
+    end
+end)
+
+globalEscapeConnection = RunService.Heartbeat:Connect(function(deltaTime)
+    if Config.IsAutoEscape and CheckHitboxAndBlock() and not isEscaping then
+        TriggerSkyEscape()
+    end
+end)
+
+-- ==================== VÒNG LẶP BAY TRÒN QUANH NGƯỜI ĐỐI THỦ ====================
+RunService.Stepped:Connect(function(time, deltaTime)
+    local c = player.Character
+    if not c or not c:FindFirstChild("HumanoidRootPart") then return end
+    local hrp = c.HumanoidRootPart
+    local s = nameBox.Text:lower()
+    local t = nil
+
+    if s ~= "" and s ~= "nhập tên..." and s ~= "nhập tên mục tiêu..." then
+        for _, p in pairs(Players:GetPlayers()) do
+            if p ~= player and (p.Name:lower():find(s) or p.DisplayName:lower():find(s)) then
+                t = p
+                break
+            end
+        end
+    end
+
+    local currentOX, currentOY, currentOZ = Config.OX, Config.OY, Config.OZ
+
+    -- BAY TRÒN QUANH NGƯỜI ĐỐI THỦ
+    if isCircleSpin and t and t.Character and t.Character:FindFirstChild("HumanoidRootPart") then
+        local thrp = t.Character.HumanoidRootPart
+        circleAngle = circleAngle + (Config.CircleSpeed * deltaTime)
+        upDownCounter = upDownCounter + (Config.CircleUpDownSpeed * deltaTime)
+
+        -- Chuyển động tròn quanh mục tiêu
+        local circleX = math.cos(circleAngle) * Config.CircleRadius
+        local circleZ = math.sin(circleAngle) * Config.CircleRadius
+
+        -- Thêm jitter nhẹ
+        local jitterX = (math.noise(tick() * 22, 0, 0) - 0.5) * Config.CircleJitter
+        local jitterZ = (math.noise(0, tick() * 22, 0) - 0.5) * Config.CircleJitter
+        local jitterY = (math.noise(0, 0, tick() * 28) - 0.5) * (Config.CircleJitter * 0.7)
+
+        currentOX = circleX + jitterX
+        currentOZ = circleZ + jitterZ
+        currentOY = Config.OY + math.sin(upDownCounter) * 5 + jitterY
+    end
+
+    if IsTelePro and not IsBringLoop and t and t.Character and t.Character:FindFirstChild("HumanoidRootPart") and not isEscaping then
+        local thrp = t.Character.HumanoidRootPart
+        local cleanTargetCFrame = CFrame.new(thrp.Position) * (thrp.CFrame - thrp.Position)
+        local tp = cleanTargetCFrame * CFrame.new(currentOX, currentOY, currentOZ)
+
+        if (tp.Position - hrp.Position).Magnitude > 25 then
+            hrp.Velocity = (tp.Position - hrp.Position).Unit * 280
+        else
+            hrp.CFrame = tp
+            hrp.Velocity = Vector3.zero
+        end
+    end
+
+    if IsNoclip or IsTelePro or AutoFarmActive or isEscaping or Config.IsHitboxExtend then
+        for _, v in pairs(c:GetDescendants()) do
+            if v:IsA("BasePart") then v.CanCollide = false end
+        end
+    end
+end)
+
+game:GetService("RunService").Heartbeat:Connect(function()
+    pcall(function()
+        if Config.IsAutoClick and CombatRemote then
+            CombatRemote:FireServer("M1")
+            CombatRemote:FireServer("M2")
+        end
+        if Config.IsAutoReblock and CombatRemote then
+            CombatRemote:FireServer("Block", true)
+        end
+    end)
+end)
+
+-- ==================== THIẾT KẾ GIAO DIỆN TAB 1 (COMBAT) ====================
+local title1 = Instance.new("TextLabel", Tab1Frame)
+title1.Size = UDim2.new(1, 0, 0, 25)
+title1.Text = "🚀 MAIN COMBAT"
+title1.TextColor3 = Color3.fromRGB(255, 255, 255)
+title1.BackgroundTransparency = 1
+title1.Font = Enum.Font.GothamBold
+
+nameBox.Parent = Tab1Frame
+nameBox.Position = UDim2.new(0, 5, 0, 30)
+
+local currentYPos = 75
+local function CreateVerticalSetting(labelName, defaultValue, updateCallback)
+    local rowFrame = Instance.new("Frame", Tab1Frame)
+    rowFrame.Size = UDim2.new(1, -10, 0, 32)
+    rowFrame.Position = UDim2.new(0, 5, 0, currentYPos)
+    rowFrame.BackgroundTransparency = 1
+
+    local lbl = Instance.new("TextLabel", rowFrame)
+    lbl.Size = UDim2.new(0.42, 0, 1, 0)
+    lbl.Text = labelName
+    lbl.TextColor3 = Color3.fromRGB(220, 220, 220)
+    lbl.Font = Enum.Font.GothamSemibold
+    lbl.TextSize = 10
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.BackgroundTransparency = 1
+
+    local btnMinus = Instance.new("TextButton", rowFrame)
+    btnMinus.Size = UDim2.new(0.14, -4, 1, 0)
+    btnMinus.Position = UDim2.new(0.42, 2, 0, 0)
+    btnMinus.Text = "-"
+    btnMinus.BackgroundColor3 = Color3.fromRGB(150, 40, 40)
+    btnMinus.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btnMinus.Font = Enum.Font.GothamBlack
+    btnMinus.TextSize = 16
+    Instance.new("UICorner", btnMinus)
+
+    local box = Instance.new("TextBox", rowFrame)
+    box.Size = UDim2.new(0.3, -8, 1, 0)
+    box.Position = UDim2.new(0.56, 4, 0, 0)
+    box.Text = tostring(defaultValue)
+    box.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+    box.TextColor3 = Color3.fromRGB(255, 255, 255)
+    box.Font = Enum.Font.GothamBold
+    box.TextSize = 12
+    Instance.new("UICorner", box)
+
+    local btnPlus = Instance.new("TextButton", rowFrame)
+    btnPlus.Size = UDim2.new(0.14, -4, 1, 0)
+    btnPlus.Position = UDim2.new(0.86, 2, 0, 0)
+    btnPlus.Text = "+"
+    btnPlus.BackgroundColor3 = Color3.fromRGB(40, 150, 40)
+    btnPlus.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btnPlus.Font = Enum.Font.GothamBlack
+    btnPlus.TextSize = 16
+    Instance.new("UICorner", btnPlus)
+
+    box:GetPropertyChangedSignal("Text"):Connect(function()
+        local n = tonumber(box.Text)
+        if n then updateCallback(n) end
+    end)
+    btnMinus.MouseButton1Click:Connect(function()
+        local current = tonumber(box.Text) or defaultValue
+        box.Text = tostring(current - 2)
+        updateCallback(current - 2)
+    end)
+    btnPlus.MouseButton1Click:Connect(function()
+        local current = tonumber(box.Text) or defaultValue
+        box.Text = tostring(current + 2)
+        updateCallback(current + 2)
+    end)
+    currentYPos = currentYPos + 38
+end
+
+CreateVerticalSetting("Trục vị trí X:", Config.OX, function(v) Config.OX = v end)
+CreateVerticalSetting("Trục vị trí Y:", Config.OY, function(v) Config.OY = v end)
+CreateVerticalSetting("Trục vị trí Z:", Config.OZ, function(v) Config.OZ = v end)
+CreateVerticalSetting("Tốc độ bay tròn:", Config.CircleSpeed, function(v) Config.CircleSpeed = v end)
+CreateVerticalSetting("Bán kính vòng:", Config.CircleRadius, function(v) Config.CircleRadius = v end)
+CreateVerticalSetting("Tốc độ lên xuống:", Config.CircleUpDownSpeed, function(v) Config.CircleUpDownSpeed = v end)
+
+currentYPos = currentYPos + 5
+local tpBtn = Instance.new("TextButton", Tab1Frame)
+tpBtn.Size = UDim2.new(1, -10, 0, 42)
+tpBtn.Position = UDim2.new(0, 5, 0, currentYPos)
+tpBtn.Text = "TELEPORT PRO⚡"
+tpBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+tpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+tpBtn.Font = Enum.Font.GothamBold
+Instance.new("UICorner", tpBtn)
+
+currentYPos = currentYPos + 48
+local circleBtn = Instance.new("TextButton", Tab1Frame)
+circleBtn.Size = UDim2.new(1, -10, 0, 42)
+circleBtn.Position = UDim2.new(0, 5, 0, currentYPos)
+circleBtn.Text = "BẬT BAY TRÒN QUANH ĐỊCH🔄"
+circleBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+circleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+circleBtn.Font = Enum.Font.GothamBold
+Instance.new("UICorner", circleBtn)
+
+currentYPos = currentYPos + 48
+local escapeBtn = Instance.new("TextButton", Tab1Frame)
+escapeBtn.Size = UDim2.new(1, -10, 0, 42)
+escapeBtn.Position = UDim2.new(0, 5, 0, currentYPos)
+escapeBtn.Text = "BẬT AUTO ESCAPE 200Y⬆️"
+escapeBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+escapeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+escapeBtn.Font = Enum.Font.GothamBold
+Instance.new("UICorner", escapeBtn)
+
+currentYPos = currentYPos + 48
+local m1m2Btn = Instance.new("TextButton", Tab1Frame)
+m1m2Btn.Size = UDim2.new(1, -10, 0, 42)
+m1m2Btn.Position = UDim2.new(0, 5, 0, currentYPos)
+m1m2Btn.Text = "BẬT AUTO M1 + M2"
+m1m2Btn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+m1m2Btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+m1m2Btn.Font = Enum.Font.GothamBold
+Instance.new("UICorner", m1m2Btn)
+
+currentYPos = currentYPos + 48
+local blockBtn = Instance.new("TextButton", Tab1Frame)
+blockBtn.Size = UDim2.new(1, -10, 0, 42)
+blockBtn.Position = UDim2.new(0, 5, 0, currentYPos)
+blockBtn.Text = "BẬT AUTO BLOCK"
+blockBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+blockBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+blockBtn.Font = Enum.Font.GothamBold
+Instance.new("UICorner", blockBtn)
+
+-- ==================== GIAO DIỆN TAB 2 (HITBOX) ====================
+local sec2 = Instance.new("Frame", Tab2)
+sec2.Size = UDim2.new(1, 0, 0, 550)
+sec2.BackgroundTransparency = 1
+
+local title2 = Instance.new("TextLabel", sec2)
+title2.Size = UDim2.new(1, 0, 0, 30)
+title2.Text = "🛠️ HITBOX & LIVE LIST"
+title2.TextColor3 = Color3.fromRGB(255, 255, 255)
+title2.BackgroundTransparency = 1
+title2.Font = Enum.Font.GothamBold
+
+local hitboxToggleBtn = Instance.new("TextButton", sec2)
+hitboxToggleBtn.Size = UDim2.new(1, -10, 0, 42)
+hitboxToggleBtn.Position = UDim2.new(0, 5, 0, 35)
+hitboxToggleBtn.Text = "BẬT HITBOX"
+hitboxToggleBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+hitboxToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+hitboxToggleBtn.Font = Enum.Font.GothamBold
+Instance.new("UICorner", hitboxToggleBtn)
+
+local hitboxSetRow = Instance.new("Frame", sec2)
+hitboxSetRow.Size = UDim2.new(1, -10, 0, 35)
+hitboxSetRow.Position = UDim2.new(0, 5, 0, 85)
+hitboxSetRow.BackgroundTransparency = 1
+
+local hbLabel = Instance.new("TextLabel", hitboxSetRow)
+hbLabel.Size = UDim2.new(0.42, 0, 1, 0)
+hbLabel.Text = "Kích thước Hitbox:"
+hbLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+hbLabel.Font = Enum.Font.GothamSemibold
+hbLabel.TextSize = 10
+hbLabel.TextXAlignment = Enum.TextXAlignment.Left
+hbLabel.BackgroundTransparency = 1
+
+local hbMinus = Instance.new("TextButton", hitboxSetRow)
+hbMinus.Size = UDim2.new(0.14, -4, 1, 0)
+hbMinus.Position = UDim2.new(0.42, 2, 0, 0)
+hbMinus.Text = "-"
+hbMinus.BackgroundColor3 = Color3.fromRGB(150, 40, 40)
+hbMinus.TextColor3 = Color3.fromRGB(255, 255, 255)
+hbMinus.Font = Enum.Font.GothamBlack
+hbMinus.TextSize = 16
+Instance.new("UICorner", hbMinus)
+
+local hbBox = Instance.new("TextBox", hitboxSetRow)
+hbBox.Size = UDim2.new(0.3, -8, 1, 0)
+hbBox.Position = UDim2.new(0.56, 4, 0, 0)
+hbBox.Text = "20"
+hbBox.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+hbBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+hbBox.Font = Enum.Font.GothamBold
+hbBox.TextSize = 12
+Instance.new("UICorner", hbBox)
+
+local hbPlus = Instance.new("TextButton", hitboxSetRow)
+hbPlus.Size = UDim2.new(0.14, -4, 1, 0)
+hbPlus.Position = UDim2.new(0.86, 2, 0, 0)
+hbPlus.Text = "+"
+hbPlus.BackgroundColor3 = Color3.fromRGB(40, 150, 40)
+hbPlus.TextColor3 = Color3.fromRGB(255, 255, 255)
+hbPlus.Font = Enum.Font.GothamBlack
+hbPlus.TextSize = 16
+Instance.new("UICorner", hbPlus)
+
+hbBox:GetPropertyChangedSignal("Text"):Connect(function()
+    Config.HitboxSize = tonumber(hbBox.Text) or 20
+end)
+hbMinus.MouseButton1Click:Connect(function()
+    local c = tonumber(hbBox.Text) or 20
+    hbBox.Text = tostring(math.max(1, c - 2))
+    Config.HitboxSize = math.max(1, c - 2)
+end)
+hbPlus.MouseButton1Click:Connect(function()
+    local c = tonumber(hbBox.Text) or 20
+    hbBox.Text = tostring(c + 2)
+    Config.HitboxSize = c + 2
+end)
+
+local listLabel = Instance.new("TextLabel", sec2)
+listLabel.Size = UDim2.new(1, -10, 0, 20)
+listLabel.Position = UDim2.new(0, 5, 0, 130)
+listLabel.Text = "🛡️ DANH MỤC NGƯỜI CHƠI (ẤN ĐỂ LOẠI TRỪ HITBOX)"
+listLabel.TextColor3 = Color3.fromRGB(255, 182, 193) -- Màu hồng nhạt cho label
+listLabel.BackgroundTransparency = 1
+listLabel.Font = Enum.Font.GothamBold
+listLabel.TextSize = 10
+listLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+local pListFrame = Instance.new("ScrollingFrame", sec2)
+pListFrame.Size = UDim2.new(1, -10, 0, 240)
+pListFrame.Position = UDim2.new(0, 5, 0, 155)
+pListFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+pListFrame.ScrollBarThickness = 4
+pListFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+local listLayout = Instance.new("UIListLayout", pListFrame)
+listLayout.Padding = UDim.new(0, 5)
+listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+
+local function UpdateLivePlayerList()
+    for _, child in ipairs(pListFrame:GetChildren()) do
+        if child:IsA("TextButton") then child:Destroy() end
+    end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= player then
+            local pBtn = Instance.new("TextButton", pListFrame)
+            pBtn.Size = UDim2.new(1, -8, 0, 32)
+            pBtn.Font = Enum.Font.GothamSemibold
+            pBtn.TextSize = 11
+            pBtn.TextXAlignment = Enum.TextXAlignment.Left
+            Instance.new("UICorner", pBtn)
+            if Config.HitboxWhitelist[p.Name] then
+                pBtn.Text = "  [LOẠI TRỪ] " .. p.DisplayName .. " (@" .. p.Name .. ")"
+                pBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+                pBtn.BackgroundColor3 = Color3.fromRGB(180, 40, 40)
+            else
+                pBtn.Text = "  " .. p.DisplayName .. " (@" .. p.Name .. ")"
+                pBtn.TextColor3 = Color3.fromRGB(200, 200, 200)
+                pBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+            end
+            pBtn.MouseButton1Click:Connect(function()
+                if Config.HitboxWhitelist[p.Name] then
+                    Config.HitboxWhitelist[p.Name] = nil
+                    if p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+                        p.Character.HumanoidRootPart.Size = Vector3.new(2, 2, 1)
+                        p.Character.HumanoidRootPart.Transparency = 1
+                    end
+                else
+                    Config.HitboxWhitelist[p.Name] = true
+                end
+                UpdateLivePlayerList()
+            end)
+        end
+    end
+    pListFrame.CanvasSize = UDim2.new(0, 0, 0, listLayout.AbsoluteContentSize.Y + 10)
+end
+
+Players.PlayerAdded:Connect(UpdateLivePlayerList)
+Players.PlayerRemoving:Connect(UpdateLivePlayerList)
+UpdateLivePlayerList()
+
+hitboxToggleBtn.MouseButton1Click:Connect(function()
+    Config.IsHitboxExtend = not Config.IsHitboxExtend
+    hitboxToggleBtn.BackgroundColor3 = Config.IsHitboxExtend and Color3.fromRGB(255, 105, 180) or Color3.fromRGB(60, 60, 60) -- Màu hồng đậm khi bật
+    hitboxToggleBtn.Text = Config.IsHitboxExtend and "ĐANG BẬT HITBOX" or "BẬT HITBOX"
+    if not Config.IsHitboxExtend then
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+                p.Character.HumanoidRootPart.Size = Vector3.new(2, 2, 1)
+                p.Character.HumanoidRootPart.Transparency = 1
+            end
+        end
+    end
+end)
+
+-- ==================== GIAO DIỆN TAB 3 (PLAYER) ====================
+local sec3 = Instance.new("Frame", Tab3)
+sec3.Size = UDim2.new(1, 0, 0, 600)
+sec3.BackgroundTransparency = 1
+
+local title3 = Instance.new("TextLabel", sec3)
+title3.Size = UDim2.new(1, 0, 0, 30)
+title3.Text = "⚡ PLAYER MODIFICATION"
+title3.TextColor3 = Color3.fromRGB(255, 255, 255)
+title3.BackgroundTransparency = 1
+title3.Font = Enum.Font.GothamBold
+
+local speedToggleBtn = Instance.new("TextButton", sec3)
+speedToggleBtn.Size = UDim2.new(1, -10, 0, 42)
+speedToggleBtn.Position = UDim2.new(0, 5, 0, 40)
+speedToggleBtn.Text = "BẬT TỐC ĐỘ HACK"
+speedToggleBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+speedToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+speedToggleBtn.Font = Enum.Font.GothamBold
+Instance.new("UICorner", speedToggleBtn)
+
+local speedRow = Instance.new("Frame", sec3)
+speedRow.Size = UDim2.new(1, -10, 0, 35)
+speedRow.Position = UDim2.new(0, 5, 0, 90)
+speedRow.BackgroundTransparency = 1
+
+local speedLbl = Instance.new("TextLabel", speedRow)
+speedLbl.Size = UDim2.new(0.4, 0, 1, 0)
+speedLbl.Text = "Tùy chỉnh Speed:"
+speedLbl.TextColor3 = Color3.fromRGB(200, 200, 200)
+speedLbl.Font = Enum.Font.GothamSemibold
+speedLbl.TextSize = 11
+speedLbl.TextXAlignment = Enum.TextXAlignment.Left
+speedLbl.BackgroundTransparency = 1
+
+local speedMinus = Instance.new("TextButton", speedRow)
+speedMinus.Size = UDim2.new(0.15, -4, 1, 0)
+speedMinus.Position = UDim2.new(0.4, 2, 0, 0)
+speedMinus.Text = "-"
+speedMinus.BackgroundColor3 = Color3.fromRGB(150, 40, 40)
+speedMinus.TextColor3 = Color3.fromRGB(255, 255, 255)
+speedMinus.Font = Enum.Font.GothamBlack
+speedMinus.TextSize = 16
+Instance.new("UICorner", speedMinus)
+
+local speedBox = Instance.new("TextBox", speedRow)
+speedBox.Size = UDim2.new(0.3, -8, 1, 0)
+speedBox.Position = UDim2.new(0.55, 4, 0, 0)
+speedBox.Text = tostring(Config.CustomSpeed)
+speedBox.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+speedBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+speedBox.Font = Enum.Font.GothamBold
+speedBox.TextSize = 12
+Instance.new("UICorner", speedBox)
+
+local speedPlus = Instance.new("TextButton", speedRow)
+speedPlus.Size = UDim2.new(0.15, -4, 1, 0)
+speedPlus.Position = UDim2.new(0.85, 2, 0, 0)
+speedPlus.Text = "+"
+speedPlus.BackgroundColor3 = Color3.fromRGB(40, 150, 40)
+speedPlus.TextColor3 = Color3.fromRGB(255, 255, 255)
+speedPlus.Font = Enum.Font.GothamBlack
+speedPlus.TextSize = 16
+Instance.new("UICorner", speedPlus)
+
+local infJumpToggleBtn = Instance.new("TextButton", sec3)
+infJumpToggleBtn.Size = UDim2.new(1, -10, 0, 42)
+infJumpToggleBtn.Position = UDim2.new(0, 5, 0, 145)
+infJumpToggleBtn.Text = "BẬT NHẢY VÔ HẠN"
+infJumpToggleBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+infJumpToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+infJumpToggleBtn.Font = Enum.Font.GothamBold
+Instance.new("UICorner", infJumpToggleBtn)
+
+local jumpPowerToggleBtn = Instance.new("TextButton", sec3)
+jumpPowerToggleBtn.Size = UDim2.new(1, -10, 0, 42)
+jumpPowerToggleBtn.Position = UDim2.new(0, 5, 0, 210)
+jumpPowerToggleBtn.Text = "BẬT SỨC MẠNH JUMP"
+jumpPowerToggleBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+jumpPowerToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+jumpPowerToggleBtn.Font = Enum.Font.GothamBold
+Instance.new("UICorner", jumpPowerToggleBtn)
+
+local jumpRow = Instance.new("Frame", sec3)
+jumpRow.Size = UDim2.new(1, -10, 0, 35)
+jumpRow.Position = UDim2.new(0, 5, 0, 260)
+jumpRow.BackgroundTransparency = 1
+
+local jumpLbl = Instance.new("TextLabel", jumpRow)
+jumpLbl.Size = UDim2.new(0.4, 0, 1, 0)
+jumpLbl.Text = "Sức mạnh Jump:"
+jumpLbl.TextColor3 = Color3.fromRGB(200, 200, 200)
+jumpLbl.Font = Enum.Font.GothamSemibold
+jumpLbl.TextSize = 11
+jumpLbl.TextXAlignment = Enum.TextXAlignment.Left
+jumpLbl.BackgroundTransparency = 1
+
+local jumpMinus = Instance.new("TextButton", jumpRow)
+jumpMinus.Size = UDim2.new(0.15, -4, 1, 0)
+jumpMinus.Position = UDim2.new(0.4, 2, 0, 0)
+jumpMinus.Text = "-"
+jumpMinus.BackgroundColor3 = Color3.fromRGB(150, 40, 40)
+jumpMinus.TextColor3 = Color3.fromRGB(255, 255, 255)
+jumpMinus.Font = Enum.Font.GothamBlack
+jumpMinus.TextSize = 16
+Instance.new("UICorner", jumpMinus)
+
+local jumpBox = Instance.new("TextBox", jumpRow)
+jumpBox.Size = UDim2.new(0.3, -8, 1, 0)
+jumpBox.Position = UDim2.new(0.55, 4, 0, 0)
+jumpBox.Text = tostring(Config.JumpPower)
+jumpBox.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+jumpBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+jumpBox.Font = Enum.Font.GothamBold
+jumpBox.TextSize = 12
+Instance.new("UICorner", jumpBox)
+
+local jumpPlus = Instance.new("TextButton", jumpRow)
+jumpPlus.Size = UDim2.new(0.15, -4, 1, 0)
+jumpPlus.Position = UDim2.new(0.85, 2, 0, 0)
+jumpPlus.Text = "+"
+jumpPlus.BackgroundColor3 = Color3.fromRGB(40, 150, 40)
+jumpPlus.TextColor3 = Color3.fromRGB(255, 255, 255)
+jumpPlus.Font = Enum.Font.GothamBlack
+jumpPlus.TextSize = 16
+Instance.new("UICorner", jumpPlus)
+
+-- ==================== LIÊN KẾT ĐIỀU KHIỂN ====================
+tpBtn.MouseButton1Click:Connect(function()
+    local textName = nameBox.Text
+    if textName == "" then return end
+    IsTelePro = not IsTelePro
+    if IsTelePro then
+        tpBtn.BackgroundColor3 = Color3.fromRGB(0, 170, 0)
+        tpBtn.Text = "ĐANG BÁM⚡: " .. textName:upper()
+    else
+        tpBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+        tpBtn.Text = "TELEPORT PRO⚡"
+        if player.Character and player.Character:FindFirstChild("HumanoidRootPart") then
+            player.Character.HumanoidRootPart.Velocity = Vector3.zero
+        end
+    end
+end)
+
+circleBtn.MouseButton1Click:Connect(function()
+    local textName = nameBox.Text
+    if textName == "" then return end
+    isCircleSpin = not isCircleSpin
+    if isCircleSpin then
+        circleBtn.BackgroundColor3 = Color3.fromRGB(0, 170, 200)
+        circleBtn.Text = "BAY TRÒN🔄: BẬT"
+    else
+        circleBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+        circleBtn.Text = "BẬT BAY TRÒN QUANH ĐỊCH🔄"
+    end
+end)
+
+escapeBtn.MouseButton1Click:Connect(function()
+    Config.IsAutoEscape = not Config.IsAutoEscape
+    escapeBtn.BackgroundColor3 = Config.IsAutoEscape and Color3.fromRGB(0, 170, 0) or Color3.fromRGB(60, 60, 60)
+    escapeBtn.Text = Config.IsAutoEscape and "ĐANG BẬT ESCAPE 200Y" or "BẬT AUTO ESCAPE 200Y⬆️"
+end)
+
+m1m2Btn.MouseButton1Click:Connect(function()
+    Config.IsAutoClick = not Config.IsAutoClick
+    m1m2Btn.BackgroundColor3 = Config.IsAutoClick and Color3.fromRGB(0, 170, 0) or Color3.fromRGB(60, 60, 60)
+end)
+
+blockBtn.MouseButton1Click:Connect(function()
+    Config.IsAutoReblock = not Config.IsAutoReblock
+    blockBtn.BackgroundColor3 = Config.IsAutoReblock and Color3.fromRGB(0, 170, 0) or Color3.fromRGB(60, 60, 60)
+end)
+
+speedToggleBtn.MouseButton1Click:Connect(function()
+    Config.IsSpeedHack = not Config.IsSpeedHack
+    if Config.IsSpeedHack then
+        speedToggleBtn.BackgroundColor3 = Color3.fromRGB(0, 170, 0)
+        speedToggleBtn.Text = "ĐANG BẬT TỐC ĐỘ HACK"
+    else
+        speedToggleBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+        speedToggleBtn.Text = "BẬT TỐC ĐỘ HACK"
+        pcall(function()
+            if player.Character and player.Character:FindFirstChildOfClass("Humanoid") then
+                player.Character.HumanoidRootPart.Velocity = Vector3.zero
+                player.Character:FindFirstChildOfClass("Humanoid").WalkSpeed = 16
+            end
+        end)
+    end
+end)
+
+speedBox:GetPropertyChangedSignal("Text"):Connect(function()
+    local n = tonumber(speedBox.Text)
+    if n then Config.CustomSpeed = n end
+end)
+speedMinus.MouseButton1Click:Connect(function()
+    local curr = tonumber(speedBox.Text) or 120
+    curr = math.max(0, curr - 10)
+    speedBox.Text = tostring(curr)
+    Config.CustomSpeed = curr
+end)
+speedPlus.MouseButton1Click:Connect(function()
+    local curr = tonumber(speedBox.Text) or 120
+    curr = curr + 10
+    speedBox.Text = tostring(curr)
+    Config.CustomSpeed = curr
+end)
+
+infJumpToggleBtn.MouseButton1Click:Connect(function()
+    Config.IsInfJump = not Config.IsInfJump
+    infJumpToggleBtn.BackgroundColor3 = Config.IsInfJump and Color3.fromRGB(0, 170, 0) or Color3.fromRGB(60, 60, 60)
+    infJumpToggleBtn.Text = Config.IsInfJump and "ĐANG BẬT NHẢY VÔ HẠN" or "BẬT NHẢY VÔ HẠN"
+end)
+
+jumpPowerToggleBtn.MouseButton1Click:Connect(function()
+    Config.IsJumpPower = not Config.IsJumpPower
+    if Config.IsJumpPower then
+        jumpPowerToggleBtn.BackgroundColor3 = Color3.fromRGB(0, 170, 0)
+        jumpPowerToggleBtn.Text = "ĐANG BẬT SỨC MẠNH JUMP"
+    else
+        jumpPowerToggleBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+        jumpPowerToggleBtn.Text = "BẬT SỨC MẠNH JUMP"
+        pcall(function()
+            if player.Character and player.Character:FindFirstChildOfClass("Humanoid") then
+                player.Character:FindFirstChildOfClass("Humanoid").JumpPower = 50
+            end
+        end)
+    end
+end)
+
+jumpBox:GetPropertyChangedSignal("Text"):Connect(function()
+    local n = tonumber(jumpBox.Text)
+    if n then Config.JumpPower = n end
+end)
+jumpMinus.MouseButton1Click:Connect(function()
+    local curr = tonumber(jumpBox.Text) or 150
+    curr = math.max(10, curr - 10)
+    jumpBox.Text = tostring(curr)
+    Config.JumpPower = curr
+end)
+jumpPlus.MouseButton1Click:Connect(function()
+    local curr = tonumber(jumpBox.Text) or 150
+    curr = curr + 10
+    jumpBox.Text = tostring(curr)
+    Config.JumpPower = curr
+end)
+
+Toggle.MouseButton1Click:Connect(function()
+    Main.Visible = not Main.Visible
+end)
